@@ -19,8 +19,12 @@ function CryptoChart({ coinId = "bitcoin" }) {
     if (!coinId) return
 
     const fetchChart = () => {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 10000)
+
       fetch(
-        `https://api.coingecko.com/api/v3/coins/${coinId}/market_chart?vs_currency=usd&days=7`
+        `https://api.coingecko.com/api/v3/coins/${coinId}/market_chart?vs_currency=usd&days=7`,
+        { signal: controller.signal }
       )
         .then(res => res.json())
         .then(data => {
@@ -37,8 +41,8 @@ function CryptoChart({ coinId = "bitcoin" }) {
               {
                 label: `${coinId.toUpperCase()} Price (USD)`,
                 data: prices,
-                borderColor: "#22c55e",
-                backgroundColor: "rgba(34,197,94,0.15)",
+                borderColor: "#3B82F6",
+                backgroundColor: "rgba(59,130,246,0.1)",
                 borderWidth: 2,
                 tension: 0.4,
                 pointRadius: 0,
@@ -50,19 +54,20 @@ function CryptoChart({ coinId = "bitcoin" }) {
           setLastUpdated(new Date().toLocaleTimeString())
         })
         .catch(err => console.error(err))
+        .finally(() => clearTimeout(timeout))
     }
 
     fetchChart()
-    const interval = setInterval(fetchChart, 60000) // refresh tiap 1 menit
+    const interval = setInterval(fetchChart, 60000)
     return () => clearInterval(interval)
   }, [coinId])
 
   if (!chartData)
-    return <p className="text-gray-400 text-center">Loading chart...</p>
+    return <p className="text-slate-400 text-center">Loading chart...</p>
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex-1">
+    <div className="h-full flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0">
         <Line
           data={chartData}
           options={{
@@ -72,24 +77,24 @@ function CryptoChart({ coinId = "bitcoin" }) {
             plugins: {
               tooltip: {
                 enabled: true,
-                backgroundColor: "#111827",
-                titleColor: "#f9fafb",
-                bodyColor: "#d1d5db",
-                borderColor: "#22c55e",
+                backgroundColor: "#0f172a",
+                titleColor: "#f8fafc",
+                bodyColor: "#cbd5e1",
+                borderColor: "#3B82F6",
                 borderWidth: 1,
               },
-              legend: { labels: { color: "#e5e7eb" } },
+              legend: { labels: { color: "#94a3b8" } },
             },
             scales: {
-              x: { ticks: { color: "#9ca3af" }, grid: { display: false } },
-              y: { ticks: { color: "#9ca3af" }, grid: { color: "#374151" } },
+              x: { ticks: { color: "#64748b" }, grid: { display: false } },
+              y: { ticks: { color: "#64748b" }, grid: { color: "#1e293b" } },
             },
           }}
         />
       </div>
 
       {lastUpdated && (
-        <p className="text-sm text-gray-400 mt-2 text-center">
+        <p className="text-xs sm:text-sm text-slate-500 pt-1.5 text-center">
           Last updated: {lastUpdated}
         </p>
       )}
