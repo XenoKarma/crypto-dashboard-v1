@@ -1,105 +1,117 @@
-import {
-  Chart as ChartJS,
-  LineElement,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  Tooltip,
-} from "chart.js"
-import { Line } from "react-chartjs-2"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from 'react'
+import { Chart as ChartJS, LineElement, CategoryScale, LinearScale, PointElement, Tooltip, Filler } from 'chart.js'
+import { Line } from 'react-chartjs-2'
+import { getPriceHistory } from '../services/coingecko'
+import { formatPrice } from '../lib/format'
 
-ChartJS.register(LineElement, CategoryScale, LinearScale, PointElement, Tooltip)
+ChartJS.register(LineElement, CategoryScale, LinearScale, PointElement, Tooltip, Filler)
 
-function CryptoChart({ coinId = "bitcoin" }) {
-  const [chartData, setChartData] = useState(null)
-  const [lastUpdated, setLastUpdated] = useState(null)
+export default function CryptoChart({ coinId, days }) {
+  const [prices, setPrices] = useState([])
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!coinId) return
+    let active = true
+    let controller
+    let timeout
+    let pending = false
+    let hasPrices = false
 
-    const fetchChart = () => {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 10000)
-
-      fetch(
-        `https://api.coingecko.com/api/v3/coins/${coinId}/market_chart?vs_currency=usd&days=7`,
-        { signal: controller.signal }
-      )
-        .then(res => res.json())
-        .then(data => {
-          if (!data.prices) return
-
-          const prices = data.prices.map(item => item[1])
-          const labels = data.prices.map(item =>
-            new Date(item[0]).toLocaleDateString()
-          )
-
-          setChartData({
-            labels,
-            datasets: [
-              {
-                label: `${coinId.toUpperCase()} Price (USD)`,
-                data: prices,
-                borderColor: "#3B82F6",
-                backgroundColor: "rgba(59,130,246,0.1)",
-                borderWidth: 2,
-                tension: 0.4,
-                pointRadius: 0,
-                pointHoverRadius: 5,
-              },
-            ],
-          })
-
-          setLastUpdated(new Date().toLocaleTimeString())
-        })
-        .catch(err => console.error(err))
-        .finally(() => clearTimeout(timeout))
+    async function loadHistory() {
+      if (pending) return
+      pending = true
+      controller = new AbortController()
+      let timedOut = false
+      timeout = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, 12000)
+      try {
+        const data = await getPriceHistory(coinId, days, controller.signal)
+        if (!active) return
+        if (!data.prices?.length) {
+          if (!hasPrices) setError('Riwayat harga belum tersedia.')
+        } else {
+          hasPrices = true
+          setPrices(data.prices)
+          setError('')
+        }
+      } catch (err) {
+        if (active && !hasPrices) {
+          setError(timedOut ? 'Permintaan grafik melewati batas waktu.' : err.message)
+        }
+      } finally {
+        clearTimeout(timeout)
+        pending = false
+      }
     }
 
-    fetchChart()
-    const interval = setInterval(fetchChart, 60000)
-    return () => clearInterval(interval)
-  }, [coinId])
+    loadHistory()
+    const interval = setInterval(loadHistory, 60000)
+    return () => {
+      active = false
+      clearInterval(interval)
+      controller?.abort()
+      clearTimeout(timeout)
+    }
+  }, [coinId, days])
 
-  if (!chartData)
-    return <p className="text-slate-400 text-center">Loading chart...</p>
+  const data = useMemo(() => ({
+    labels: prices.map(([time]) => new Date(time).toLocaleString('en-US', {
+      month: 'short', day: 'numeric', ...(days === 1 ? { hour: '2-digit', minute: '2-digit' } : {}),
+    })),
+    datasets: [{
+      label: 'Price (USD)',
+      data: prices.map(([, price]) => price),
+      borderColor: '#39e9f5',
+      borderWidth: 2,
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      pointHoverBackgroundColor: '#39e9f5',
+      tension: 0.25,
+      fill: true,
+      backgroundColor: ({ chart }) => {
+        const area = chart.chartArea
+        if (!area) return 'rgba(57, 233, 245, 0.08)'
+        const gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom)
+        gradient.addColorStop(0, 'rgba(57, 233, 245, 0.27)')
+        gradient.addColorStop(1, 'rgba(57, 233, 245, 0.01)')
+        return gradient
+      },
+    }],
+  }), [prices, days])
+
+  if (error) return <div className="chart-message" role="status">{error}</div>
+  if (!prices.length) return <div className="chart-message loading-scan" role="status">Loading price history</div>
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0">
-        <Line
-          data={chartData}
-          options={{
-            responsive: true,
-            maintainAspectRatio: false,
-            interaction: { mode: "index", intersect: false },
-            plugins: {
-              tooltip: {
-                enabled: true,
-                backgroundColor: "#0f172a",
-                titleColor: "#f8fafc",
-                bodyColor: "#cbd5e1",
-                borderColor: "#3B82F6",
-                borderWidth: 1,
-              },
-              legend: { labels: { color: "#94a3b8" } },
-            },
-            scales: {
-              x: { ticks: { color: "#64748b" }, grid: { display: false } },
-              y: { ticks: { color: "#64748b" }, grid: { color: "#1e293b" } },
-            },
-          }}
-        />
-      </div>
-
-      {lastUpdated && (
-        <p className="text-xs sm:text-sm text-slate-500 pt-1.5 text-center">
-          Last updated: {lastUpdated}
-        </p>
-      )}
+    <div className="chart-canvas">
+      <Line data={data} options={{
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 650 },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#111e29', borderColor: '#286271', borderWidth: 1,
+            callbacks: { label: context => formatPrice(context.parsed.y) },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            border: { display: false },
+            ticks: { color: '#8196a6', maxTicksLimit: 6, maxRotation: 0, font: { size: 10 } },
+          },
+          y: {
+            position: 'right',
+            border: { display: false },
+            grid: { color: 'rgba(116, 156, 175, 0.13)' },
+            ticks: { color: '#8196a6', maxTicksLimit: 5, font: { size: 10 }, callback: value => formatPrice(Number(value)) },
+          },
+        },
+      }} />
     </div>
   )
 }
-
-export default CryptoChart
